@@ -11,8 +11,9 @@
   --navy:#0817a0; --navy-dark:#06107a; --blue:#0031ff;
   --ink:#1a1d2b; --sub:#4a5068; --line:#c9cede; --bg:#eef0f6; --card:#fff;
   --ok:#0a7a3e; --err:#c2161f;
-  --cert-font:'HY궁서B','HY궁서','궁서','궁서체','Gungsuh','GungSeo',serif;
+  --cert-font:'HY궁서B','HY궁서','궁서','궁서체','Gungsuh','GungSeo','ChosunGs',serif;
 }
+@font-face{font-family:'ChosunGs';src:url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_20-04@1.0/ChosunGs.woff') format('woff');font-display:swap}
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font-family:Pretendard,'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:19px;line-height:1.5}
@@ -73,10 +74,16 @@ main{display:grid;grid-template-columns:minmax(360px,460px) 1fr;gap:28px;max-wid
 @media (max-width:600px){header{padding:14px 16px}header h1{font-size:22px}header p{font-size:16px}.small-btn{padding:0 12px;font-size:17px}.btn{font-size:21px;height:64px}}
 main>section{min-width:0}
 .row input{min-width:0}
+#sheet{position:fixed;inset:0;background:rgba(10,14,40,.92);z-index:50;display:none;flex-direction:column;align-items:center;overflow:auto;padding:16px}
+#sheet.on{display:flex}
+#sheet p{color:#fff;font-size:19px;font-weight:700;text-align:center;margin:8px 0 12px;line-height:1.45}
+#sheet img{width:100%;max-width:480px;background:#fff;-webkit-touch-callout:default;user-select:auto}
+#sheet .sbtns{display:grid;gap:10px;width:100%;max-width:480px;margin-top:14px}
+#sheet .btn{width:100%}
 @page{size:A4;margin:0}
 @media print{
   body{background:#fff}
-  header,.panel,.preview-title{display:none!important}
+  header,.panel,.preview-title,#sheet{display:none!important}
   main{display:block;padding:0;margin:0;max-width:none}
   .preview-box{max-width:none}
   .preview-scale{box-shadow:none;width:210mm;height:297mm;aspect-ratio:auto}
@@ -153,6 +160,15 @@ main>section{min-width:0}
   </section>
 </main>
 
+<div id="sheet" role="dialog" aria-label="휴대폰 저장">
+  <p id="sheet-msg"></p>
+  <img id="sheet-img" alt="임명장">
+  <div class="sbtns">
+    <button class="btn btn-main" id="sheet-share" type="button">사진·파일로 저장(공유)하기</button>
+    <a class="btn btn-sub" id="sheet-dl" style="display:flex;align-items:center;justify-content:center;text-decoration:none">파일로 내려받기</a>
+    <button class="btn btn-reset" id="sheet-close" type="button" style="color:#fff;border-color:#fff">닫기</button>
+  </div>
+</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
@@ -250,12 +266,61 @@ main>section{min-width:0}
 
   function busy(on){ ['save','png','print','reset'].forEach(function(id){ $(id).disabled=on; }); }
 
+  var UA = navigator.userAgent || '';
+  var MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(UA) || (navigator.maxTouchPoints>1 && /Macintosh/.test(UA));
+  // 카카오톡 안 브라우저는 저장이 막힘 → 휴대폰 기본 브라우저로 열기
+  if (/KAKAOTALK/i.test(UA) && /^https?:/.test(location.href)) {
+    location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href);
+  }
+  function fontsReady(){
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.race([
+      Promise.all([document.fonts.load("700 30pt ChosunGs"), document.fonts.load("400 49pt ChosunGs")]).then(function(){ return document.fonts.ready; }),
+      new Promise(function(r){ setTimeout(r, 8000); })
+    ]).catch(function(){});
+  }
+  function toBlob(canvas, type, q){
+    return new Promise(function(res){ canvas.toBlob(function(b){ res(b); }, type, q); });
+  }
+  var sheetUrl = null;
+  function closeSheet(){ $('sheet').className=''; if (sheetUrl){ URL.revokeObjectURL(sheetUrl); sheetUrl=null; } }
+  $('sheet-close').addEventListener('click', closeSheet);
+  function mobileSave(canvas, kind, fname){
+    var pngP = toBlob(canvas,'image/png');
+    var fileP = kind==='pdf' ? Promise.resolve(makePdf(canvas).output('blob')) : pngP;
+    return Promise.all([pngP, fileP]).then(function(r){
+      var png=r[0], blob=r[1];
+      var file = null;
+      try { file = new File([blob], fname, {type: kind==='pdf'?'application/pdf':'image/png'}); } catch(e){}
+      var canShare = !!(file && navigator.canShare && navigator.canShare({files:[file]}));
+      if (sheetUrl) URL.revokeObjectURL(sheetUrl);
+      sheetUrl = URL.createObjectURL(blob);
+      $('sheet-img').src = URL.createObjectURL(png);
+      $('sheet-dl').href = sheetUrl; $('sheet-dl').download = fname;
+      $('sheet-dl').textContent = kind==='pdf' ? 'PDF 파일로 내려받기' : '그림 파일로 내려받기';
+      $('sheet-share').style.display = canShare ? '' : 'none';
+      $('sheet-share').onclick = function(){
+        navigator.share({files:[file], title: fname}).catch(function(){});
+      };
+      $('sheet-msg').innerHTML = canShare
+        ? '파란 버튼을 누른 뒤 <b style="color:#ffd84d">"이미지 저장"</b>이나 <b style="color:#ffd84d">"파일에 저장"</b>을 고르세요.<br>또는 아래 임명장을 <b style="color:#ffd84d">손가락으로 길게 눌러</b> 저장해도 돼요.'
+        : '아래 임명장을 <b style="color:#ffd84d">손가락으로 길게 눌러</b><br>"이미지 저장"(사진에 저장)을 고르세요.';
+      $('sheet').className='on'; $('sheet').scrollTop=0;
+      return canShare;
+    });
+  }
+  function makePdf(canvas){
+    var pdf = new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+    pdf.addImage(canvas.toDataURL('image/jpeg',0.95),'JPEG',0,0,210,297);
+    return pdf;
+  }
+
   function makeCanvas(){
     var src=$('cert'), clone=src.cloneNode(true);
     clone.style.transform='none'; clone.style.position='fixed'; clone.style.left='-10000px'; clone.style.top='0';
     document.body.appendChild(clone);
-    return html2canvas(clone,{scale:3,backgroundColor:'#ffffff',useCORS:true}).then(function(c){ document.body.removeChild(clone); return c; },
-      function(e){ document.body.removeChild(clone); throw e; });
+    return fontsReady().then(function(){ return html2canvas(clone,{scale:MOBILE?2.5:3,backgroundColor:'#ffffff',useCORS:true}).then(function(c){ document.body.removeChild(clone); return c; },
+      function(e){ document.body.removeChild(clone); throw e; }); });
   }
   function fileBase(no){ return '임명장_'+nameEl.value.trim()+'_'+no.replace(/^제|호$/g,''); }
   function saveAs(kind){
@@ -265,10 +330,12 @@ main>section{min-width:0}
       status('wait', (kind==='pdf'?'PDF':'그림')+'를 만드는 중이에요… 잠시만 기다려 주세요.');
       return makeCanvas().then(function(canvas){
         var fname;
+        if (MOBILE){
+          fname = fileBase(no)+(kind==='pdf'?'.pdf':'.png');
+          return mobileSave(canvas, kind, fname).then(function(){ status('ok','임명장이 만들어졌어요. 열린 화면에서 저장하세요.'); });
+        }
         if (kind==='pdf'){
-          var pdf = new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
-          pdf.addImage(canvas.toDataURL('image/jpeg',0.95),'JPEG',0,0,210,297);
-          fname = fileBase(no)+'.pdf'; pdf.save(fname);
+          fname = fileBase(no)+'.pdf'; makePdf(canvas).save(fname);
         } else {
           fname = fileBase(no)+'.png';
           var a=document.createElement('a'); a.download=fname; a.href=canvas.toDataURL('image/png');
